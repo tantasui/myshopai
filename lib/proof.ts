@@ -2,6 +2,8 @@
  * Public proof of real use: totals and recent orders with Celoscan links, and
  * whether each agent transaction carries our ERC-8021 attribution tag (decoded
  * from its calldata with @celo/attribution-tags). Orders flagged `test` are left out.
+ * Orders whose store pays out to a team wallet (TEAM_WALLETS) are our own end-to-end
+ * tests: listed separately and kept out of the totals, which count independent sellers only.
  * Computed at most once a minute; a tx found tagged is remembered (calldata never changes).
  */
 import { fromDataSuffix } from "@celo/attribution-tags";
@@ -37,6 +39,8 @@ export interface Proof {
   agent: { wallet: string; walletUrl: string; erc8004AgentId: string; erc8004Url?: string; attributionCode: string };
   totals: { nairaPaid: number; completedOrders: number; textileConversions: number; distinctBuyers: number; distinctSellers: number };
   recent: ProofOrder[];
+  /** Our own end-to-end tests (stores paying out to a team wallet): shown, not counted. */
+  teamTests: ProofOrder[];
 }
 
 const TTL_MS = 60_000;
@@ -62,6 +66,12 @@ export async function txTagged(hash: string): Promise<boolean | null> {
   }
 }
 
+/** The team's own payout wallets. TEAM_WALLETS (comma-separated) overrides; "" means none. */
+export function teamWallets(): Set<string> {
+  const raw = process.env.TEAM_WALLETS ?? "0x13210950ef4e705390ae5d39f66f1E5a9c009AF4";
+  return new Set(raw.split(",").map((a) => a.trim().toLowerCase()).filter(Boolean));
+}
+
 function orderTxs(o: Order): Omit<ProofTx, "tagged">[] {
   const out: Omit<ProofTx, "tagged">[] = [];
   const add = (kind: ProofTx["kind"], hash?: string) => hash?.startsWith("0x") && hash.length === 66 && out.push({ kind, hash, url: explorerTx(hash) });
@@ -77,36 +87,49 @@ function orderTxs(o: Order): Omit<ProofTx, "tagged">[] {
 }
 
 export async function buildProof(limit = 25): Promise<Proof> {
-  const orders = (await allOrders()).filter((o) => !o.test);
+  const team = teamWallets();
+  const stores = new Map<string, { name: string; payout: string } | undefined>();
+  const storeOf = async (slug: string) => {
+    if (!stores.has(slug)) {
+      const s = await getStore(slug);
+      stores.set(slug, s ? { name: s.name, payout: s.payoutAddress.toLowerCase() } : undefined);
+    }
+    return stores.get(slug);
+  };
+  const orders: Order[] = [];
+  const teamOrders: Order[] = [];
+  for (const o of (await allOrders()).filter((o) => !o.test)) {
+    (team.has((await storeOf(o.storeSlug))?.payout ?? "") ? teamOrders : orders).push(o);
+  }
+
   const completed = orders.filter((o) => o.status === "completed");
   const buyers = new Set<string>();
   const sellers = new Set<string>();
   for (const o of completed) {
     buyers.add((o.payment?.payer ?? o.buyer.contact ?? o.id).toLowerCase());
-    const store = await getStore(o.storeSlug);
-    if (store) sellers.add(store.payoutAddress.toLowerCase());
+    const store = await storeOf(o.storeSlug);
+    if (store) sellers.add(store.payout);
   }
-  const withMoney = orders
-    .filter((o) => o.payment?.txHash || o.payout || o.refunds?.some((r) => r.txHash))
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-    .slice(0, limit);
-  const storeNames = new Map<string, string>();
-  const recent: ProofOrder[] = [];
-  for (const o of withMoney) {
-    if (!storeNames.has(o.storeSlug)) storeNames.set(o.storeSlug, (await getStore(o.storeSlug))?.name ?? o.storeSlug);
-    const txs = await Promise.all(orderTxs(o).map(async (t) => ({ ...t, tagged: await txTagged(t.hash) })));
-    recent.push({
-      id: o.id,
-      store: storeNames.get(o.storeSlug)!,
-      item: `${o.quantity} × ${o.productName}`,
-      naira: o.totalNgn,
-      usdt: String(Number(o.payment?.amount ?? o.usdtAmount) / 1e6),
-      status: o.status,
-      paidWith: o.payment?.method,
-      at: o.payment?.paidAt ?? o.updatedAt,
-      txs,
-    });
-  }
+  const rows = (list: Order[]): Promise<ProofOrder[]> =>
+    Promise.all(
+      list
+        .filter((o) => o.payment?.txHash || o.payout || o.refunds?.some((r) => r.txHash))
+        .sort((x, y) => Date.parse(y.updatedAt) - Date.parse(x.updatedAt))
+        .slice(0, limit)
+        .map(async (o) => ({
+          id: o.id,
+          store: (await storeOf(o.storeSlug))?.name ?? o.storeSlug,
+          item: `${o.quantity} × ${o.productName}`,
+          naira: o.totalNgn,
+          usdt: String(Number(o.payment?.amount ?? o.usdtAmount) / 1e6),
+          status: o.status,
+          paidWith: o.payment?.method,
+          at: o.payment?.paidAt ?? o.updatedAt,
+          txs: await Promise.all(orderTxs(o).map(async (t) => ({ ...t, tagged: await txTagged(t.hash) }))),
+        })),
+    );
+  const recent = await rows(orders);
+  const teamTests = await rows(teamOrders);
   const wallet = agentAccount().address;
   return {
     generatedAt: new Date().toISOString(),
@@ -125,6 +148,7 @@ export async function buildProof(limit = 25): Promise<Proof> {
       distinctSellers: sellers.size,
     },
     recent,
+    teamTests,
   };
 }
 

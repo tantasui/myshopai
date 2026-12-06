@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getProof, type ProofTx } from "@/lib/proof";
+import { getProof, type ProofOrder, type ProofTx } from "@/lib/proof";
 import { formatNgn } from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +15,47 @@ function Tx({ t }: { t: ProofTx }) {
       {t.kind}
       {t.tagged === true ? " · tagged ✓" : ""}
     </a>
+  );
+}
+
+function OrdersTable({ orders }: { orders: ProofOrder[] }) {
+  return (
+    <div style={{ overflowX: "auto" }}>
+      <table className="proof">
+        <thead>
+          <tr>
+            <th>Order</th>
+            <th>Store</th>
+            <th>Item</th>
+            <th>Naira</th>
+            <th>Status</th>
+            <th>Onchain</th>
+          </tr>
+        </thead>
+        <tbody>
+          {orders.map((o) => (
+            <tr key={o.id}>
+              <td>
+                <code>{o.id}</code>
+                <div className="small muted">{new Date(o.at).toISOString().slice(0, 16).replace("T", " ")} UTC</div>
+              </td>
+              <td>{o.store}</td>
+              <td>{o.item}</td>
+              <td>{formatNgn(o.naira)}</td>
+              <td>
+                {o.status.replace(/_/g, " ")}
+                {o.paidWith && <div className="small muted">{o.paidWith === "deposit" ? "pay by address" : "x402"}</div>}
+              </td>
+              <td>
+                {o.txs.map((tx) => (
+                  <Tx t={tx} key={tx.hash + tx.kind} />
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -34,7 +75,7 @@ export default async function ProofPage() {
       <h1>Proof</h1>
       <p className="lead">
         Every order below was paid in USD₮ on Celo, converted to cNGN on Textile FX and paid out to the seller by the MyShop AI
-        agent. Each agent transaction carries the ERC-8021 attribution tag <code>{p.agent.attributionCode}</code>.
+        agent. The totals count independent sellers only; our own test orders are listed separately at the bottom. Each agent transaction carries the ERC-8021 attribution tag <code>{p.agent.attributionCode}</code>.
       </p>
 
       <div className="card" style={{ marginTop: 16 }}>
@@ -64,45 +105,17 @@ export default async function ProofPage() {
       </div>
 
       <h2>Recent orders</h2>
-      {p.recent.length === 0 ? (
-        <p className="muted">No orders yet.</p>
-      ) : (
-        <div style={{ overflowX: "auto" }}>
-          <table className="proof">
-            <thead>
-              <tr>
-                <th>Order</th>
-                <th>Store</th>
-                <th>Item</th>
-                <th>Naira</th>
-                <th>Status</th>
-                <th>Onchain</th>
-              </tr>
-            </thead>
-            <tbody>
-              {p.recent.map((o) => (
-                <tr key={o.id}>
-                  <td>
-                    <code>{o.id}</code>
-                    <div className="small muted">{new Date(o.at).toISOString().slice(0, 16).replace("T", " ")} UTC</div>
-                  </td>
-                  <td>{o.store}</td>
-                  <td>{o.item}</td>
-                  <td>{formatNgn(o.naira)}</td>
-                  <td>
-                    {o.status.replace(/_/g, " ")}
-                    {o.paidWith && <div className="small muted">{o.paidWith === "deposit" ? "pay by address" : "x402"}</div>}
-                  </td>
-                  <td>
-                    {o.txs.map((tx) => (
-                      <Tx t={tx} key={tx.hash + tx.kind} />
-                    ))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {p.recent.length === 0 ? <p className="muted">No orders from independent sellers yet.</p> : <OrdersTable orders={p.recent} />}
+
+      {p.teamTests.length > 0 && (
+        <>
+          <h2>Our own test orders</h2>
+          <p className="small muted">
+            End-to-end tests by the MyShop AI team: the store pays out to our own wallet, so these are not counted in the totals above.
+            They include the purchase by a Self-verified AI agent (Self Agent ID). Same agent, same tagged transactions.
+          </p>
+          <OrdersTable orders={p.teamTests} />
+        </>
       )}
       <p className="small muted" style={{ marginTop: 16 }}>
         JSON: <a href="/api/proof">/api/proof</a> · updated {new Date(p.generatedAt).toISOString().slice(11, 19)} UTC, refreshed every

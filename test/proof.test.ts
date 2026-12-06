@@ -33,4 +33,20 @@ describe("proof", () => {
     // a tx we can't read is "unknown", not "untagged"
     expect(p.recent[0].txs.find((t) => t.kind === "payment")!.tagged).toBeNull();
   });
+
+  it("lists orders from team-wallet stores separately and leaves them out of the totals", async () => {
+    const before = await buildProof();
+    const o = await completed();
+    process.env.TEAM_WALLETS = "0x13210950ef4e705390ae5d39f66f1E5a9c009AF4";
+    try {
+      const p = await buildProof();
+      expect(p.recent).toEqual([]);
+      expect(p.totals.completedOrders).toBe(0);
+      expect(p.totals.nairaPaid).toBe(0);
+      expect(p.teamTests.some((t) => t.id === o.id)).toBe(true);
+      expect(p.teamTests.length).toBe(before.recent.length + 1);
+    } finally {
+      process.env.TEAM_WALLETS = "";
+    }
+  });
 });
