@@ -213,6 +213,13 @@ export default async function Home() {
               Agents can browse and buy here too. Agents verified with Self Agent ID are served; unverified ones are
               refused.
             </p>
+            <h3 style={{ marginTop: 20 }}>Shop with your own AI assistant</h3>
+            <p className="lede">
+              Use Claude, ChatGPT, Grok or any assistant that can connect to MCP. Add{" "}
+              <code style={{ wordBreak: "break-all" }}>{config.publicUrl}/mcp</code> as a custom connector, then say{" "}
+              <strong>“Find me an ankara bag and buy it.”</strong> It searches every store, places the order and gives you a
+              payment link to pay from any Celo wallet. The seller receives naira.
+            </p>
           </div>
           <dl className="endpoints">
             <div>
